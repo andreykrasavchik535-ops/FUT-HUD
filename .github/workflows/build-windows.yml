@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'FUT-Key-HUD-source.zip'
-      - '.github/workflows/build-windows.yml'
 
 permissions:
   contents: read
@@ -21,18 +18,14 @@ jobs:
       - name: Extract uploaded source archive
         shell: pwsh
         run: |
-          if (!(Test-Path "FUT-Key-HUD-source.zip")) {
-            throw "FUT-Key-HUD-source.zip was not found in the repository root."
-          }
-          Expand-Archive -LiteralPath "FUT-Key-HUD-source.zip" -DestinationPath "$env:GITHUB_WORKSPACE\source" -Force
-          $config = Get-ChildItem "$env:GITHUB_WORKSPACE\source" -Filter "tauri.conf.json" -Recurse | Select-Object -First 1
-          if (!$config) {
-            throw "No tauri.conf.json found in the uploaded ZIP. Check that the archive contains the Tauri project."
-          }
+          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-source.zip"
+          if (!(Test-Path $zip)) { throw "FUT-Key-HUD-source.zip was not found in the repository root." }
+          $extract = Join-Path $env:GITHUB_WORKSPACE "source"
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          $config = Get-ChildItem $extract -Filter "tauri.conf.json" -Recurse | Select-Object -First 1
+          if (!$config) { throw "No tauri.conf.json found in the uploaded ZIP." }
           $project = $config.Directory.Parent.FullName
-          if (!(Test-Path (Join-Path $project "package.json"))) {
-            throw "package.json was not found beside src-tauri. The project archive layout is unexpected."
-          }
+          if (!(Test-Path (Join-Path $project "package.json"))) { throw "package.json was not found beside src-tauri." }
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Node.js
@@ -44,6 +37,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+
+      - name: Install Windows build dependencies
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
 
       - name: Install frontend dependencies
         shell: pwsh
@@ -57,12 +55,10 @@ jobs:
           Set-Location $env:PROJECT_DIR
           npx tauri build --bundles nsis
 
-      - name: Upload installer and portable bundles
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: FUT-HUD-Windows
-          path: |
-            source/**/src-tauri/target/release/bundle/nsis/*.exe
-            source/**/src-tauri/target/release/bundle/msi/*.msi
+          name: FUT-HUD-Windows-Installer
+          path: ${{ env.PROJECT_DIR }}/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
