@@ -28,6 +28,16 @@ jobs:
           if (!(Test-Path (Join-Path $project "package.json"))) { throw "package.json was not found beside src-tauri." }
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Patch rdev error formatting for Windows build
+        shell: pwsh
+        run: |
+          $lib = Join-Path $env:PROJECT_DIR "src-tauri/src/lib.rs"
+          if (!(Test-Path $lib)) { throw "Rust source file not found: $lib" }
+          $source = Get-Content -LiteralPath $lib -Raw
+          $fixed = $source.Replace('error.to_string()', 'format!("{:?}", error)')
+          if ($fixed -eq $source) { Write-Host "No matching error formatting found; continuing." }
+          else { Set-Content -LiteralPath $lib -Value $fixed -NoNewline; Write-Host "Patched rdev ListenError formatting." }
+
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
