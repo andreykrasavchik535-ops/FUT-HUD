@@ -1,0 +1,68 @@
+name: Build FUT HUD for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'FUT-Key-HUD-source.zip'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract uploaded source archive
+        shell: pwsh
+        run: |
+          if (!(Test-Path "FUT-Key-HUD-source.zip")) {
+            throw "FUT-Key-HUD-source.zip was not found in the repository root."
+          }
+          Expand-Archive -LiteralPath "FUT-Key-HUD-source.zip" -DestinationPath "$env:GITHUB_WORKSPACE\source" -Force
+          $config = Get-ChildItem "$env:GITHUB_WORKSPACE\source" -Filter "tauri.conf.json" -Recurse | Select-Object -First 1
+          if (!$config) {
+            throw "No tauri.conf.json found in the uploaded ZIP. Check that the archive contains the Tauri project."
+          }
+          $project = $config.Directory.Parent.FullName
+          if (!(Test-Path (Join-Path $project "package.json"))) {
+            throw "package.json was not found beside src-tauri. The project archive layout is unexpected."
+          }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install frontend dependencies
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          npm install
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          npx tauri build --bundles nsis
+
+      - name: Upload installer and portable bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: FUT-HUD-Windows
+          path: |
+            source/**/src-tauri/target/release/bundle/nsis/*.exe
+            source/**/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
