@@ -1,74 +1,127 @@
-name: Build FUT HUD for Windows
+name: Build FUT Key HUD for Windows
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
 
+concurrency:
+  group: fut-hud-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
+    name: Build Windows x64 installer
     runs-on: windows-latest
+    timeout-minutes: 45
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract uploaded source archive
+      - name: Verify source archive
         shell: pwsh
         run: |
           $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-source.zip"
-          if (!(Test-Path $zip)) { throw "FUT-Key-HUD-source.zip was not found in the repository root." }
-          $extract = Join-Path $env:GITHUB_WORKSPACE "source"
-          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
-          $config = Get-ChildItem $extract -Filter "tauri.conf.json" -Recurse | Select-Object -First 1
-          if (!$config) { throw "No tauri.conf.json found in the uploaded ZIP." }
-          $project = $config.Directory.Parent.FullName
-          if (!(Test-Path (Join-Path $project "package.json"))) { throw "package.json was not found beside src-tauri." }
-          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (!(Test-Path -LiteralPath $zip)) {
+            throw "FUT-Key-HUD-source.zip was not found in the repository root."
+          }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $hasPackage = $archive.Entries | Where-Object { $_.FullName -match '(^|/)package.json$' }
+            $hasTauri = $archive.Entries | Where-Object { $_.FullName -match '(^|/)src-tauri/tauri.conf.json$' }
+            if (!$hasPackage -or !$hasTauri) {
+              throw "The source ZIP must contain package.json and src-tauri/tauri.conf.json."
+            }
+          } finally {
+            $archive.Dispose()
+          }
 
-      - name: Patch rdev error formatting for Windows build
+      - name: Extract source archive
         shell: pwsh
         run: |
-          $lib = Join-Path $env:PROJECT_DIR "src-tauri/src/lib.rs"
-          if (!(Test-Path $lib)) { throw "Rust source file not found: $lib" }
-          $source = Get-Content -LiteralPath $lib -Raw
-          $fixed = $source.Replace('error.to_string()', 'format!("{:?}", error)')
-          if ($fixed -eq $source) { Write-Host "No matching error formatting found; continuing." }
-          else { Set-Content -LiteralPath $lib -Value $fixed -NoNewline; Write-Host "Patched rdev ListenError formatting." }
+          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-source.zip"
+          $extract = Join-Path $env:GITHUB_WORKSPACE "source"
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          $config = Get-ChildItem -LiteralPath $extract -Filter "tauri.conf.json" -Recurse |
+            Where-Object { $_.FullName -match '[\\/]src-tauri[\\/]tauri\.conf\.json$' } |
+            Select-Object -First 1
+          if (!$config) { throw "No src-tauri/tauri.conf.json found in the uploaded ZIP." }
+          $project = $config.Directory.Parent.FullName
+          if (!(Test-Path (Join-Path $project "package.json"))) {
+            throw "package.json was not found beside src-tauri."
+          }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: npm
+          cache-dependency-path: source/**/package-lock.json
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Install Windows build dependencies
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.PROJECT_DIR }}/src-tauri -> target
+
+      - name: Install NSIS
         shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
+        run: choco install nsis -y --no-progress
 
       - name: Install frontend dependencies
         shell: pwsh
         run: |
           Set-Location $env:PROJECT_DIR
-          npm install
+          npm ci --no-audit --no-fund
+
+      - name: Check TypeScript and build frontend
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          npm run build
+
+      - name: Run Rust key-table tests
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          rustc --edition 2021 --test src-tauri/src/keys.rs -o keys-test.exe
+          ./keys-test.exe
 
       - name: Build Windows installer
         shell: pwsh
         run: |
           Set-Location $env:PROJECT_DIR
-          npx tauri build --bundles nsis
+          npm run build:exe
 
-      - name: Upload installer
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:PROJECT_DIR "src-tauri/target/release/bundle/nsis"
+          $installer = Get-ChildItem -LiteralPath $bundle -Filter "*.exe" |
+            Where-Object { $_.Name -notmatch 'uninstall' } |
+            Select-Object -First 1
+          if (!$installer) { throw "NSIS installer EXE was not found in $bundle." }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLower()
+          "$hash  $($installer.Name)" | Out-File -FilePath (Join-Path $bundle "SHA256SUMS.txt") -Encoding ascii
+          "Installer: $($installer.Name)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "SHA-256: $hash" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Upload installer and checksum
         uses: actions/upload-artifact@v4
         with:
-          name: FUT-HUD-Windows-Installer
-          path: ${{ env.PROJECT_DIR }}/src-tauri/target/release/bundle/nsis/*.exe
+          name: FUT-Key-HUD-Windows-Installer
+          path: |
+            ${{ env.PROJECT_DIR }}/src-tauri/target/release/bundle/nsis/*.exe
+            ${{ env.PROJECT_DIR }}/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
