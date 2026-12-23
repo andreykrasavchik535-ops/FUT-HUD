@@ -1,4 +1,5 @@
 name: Build FUT Key HUD for Windows
+# Source archive is checksum-verified against the uploaded 0.2.0 ZIP.
 
 on:
   workflow_dispatch:
