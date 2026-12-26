@@ -1,12 +1,12 @@
 name: Build FUT Key HUD for Windows
-# Source archive is checksum-verified against the uploaded 0.2.0 ZIP.
+# Builds the source archive committed at the repository root.
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/build-windows.yml'
+      - 'FUT-Key-HUD-source.zip'
 
 permissions:
   contents: write
@@ -24,60 +24,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Reconstruct and publish source archive 0.2.0
-        shell: pwsh
-        run: |
-          $names = @(
-            "part-00.b64", "part-01.b64", "part-02.b64", "part-03.b64", "part-04.b64",
-            "part-05.b64", "part-06.b64", "part-07.b64", "part-08.b64", "part-09.b64",
-            "part-10a.b64", "part-10b.b64",
-            "part-11-00.b64", "part-11-01.b64", "part-11-02.b64",
-            "part-11-03.b64", "part-11-04.b64", "part-11-05.b64",
-            "part-11-06.b64", "part-11-07.b64", "part-11-08.b64"
-          )
-          foreach ($name in $names) {
-            $part = Join-Path ".source-archive" $name
-            if (!(Test-Path -LiteralPath $part)) { throw "Missing source archive chunk: $name" }
-          }
-          $encoded = ($names | ForEach-Object {
-            (Get-Content -LiteralPath (Join-Path ".source-archive" $_) -Raw).Trim()
-          }) -join ""
-          if ($encoded.Length -ne 116252) {
-            throw "Unexpected base64 length: $($encoded.Length), expected 116252."
-          }
-          $bytes = [Convert]::FromBase64String($encoded)
-          if ($bytes.Length -ne 87189) {
-            throw "Unexpected source archive size: $($bytes.Length), expected 87189."
-          }
-          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-source.zip"
-          [IO.File]::WriteAllBytes($zip, $bytes)
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
-          $expected = "49ffb32f73eb2e7387e17f03c22eff936420419e8e5f51b974d3a057ca3b7236"
-          "Source archive SHA-256: $hash" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          if ($hash -ne $expected) {
-            throw "Source archive checksum mismatch. Temporary chunks have been kept for diagnosis."
-          }
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-          try {
-            $entries = @($archive.Entries | ForEach-Object { $_.FullName })
-            if (!($entries | Where-Object { $_ -match '(^|/)package.json$' })) {
-              throw "The reconstructed ZIP does not contain package.json."
-            }
-            if (!($entries | Where-Object { $_ -match '(^|/)src-tauri/tauri.conf.json$' })) {
-              throw "The reconstructed ZIP does not contain src-tauri/tauri.conf.json."
-            }
-          } finally {
-            $archive.Dispose()
-          }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add FUT-Key-HUD-source.zip
-          git rm -r .source-archive
-          git commit -m "chore: update FUT HUD source archive to 0.2.0"
-          git push origin HEAD:main
-          "Committed FUT-Key-HUD-source.zip (0.2.0) to main." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Verify source archive
         shell: pwsh
