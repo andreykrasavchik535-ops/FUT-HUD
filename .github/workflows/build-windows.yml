@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'FUT-Key-HUD-source.zip'
+      - 'FUT-Key-HUD-0.2.2.zip'
 
 permissions:
   contents: write
@@ -28,9 +28,9 @@ jobs:
       - name: Verify source archive
         shell: pwsh
         run: |
-          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-source.zip"
+          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-0.2.2.zip"
           if (!(Test-Path -LiteralPath $zip)) {
-            throw "FUT-Key-HUD-source.zip was not found in the repository root."
+            throw "FUT-Key-HUD-0.2.2.zip was not found in the repository root."
           }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
@@ -49,7 +49,7 @@ jobs:
       - name: Extract source archive
         shell: pwsh
         run: |
-          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-source.zip"
+          $zip = Join-Path $env:GITHUB_WORKSPACE "FUT-Key-HUD-0.2.2.zip"
           $extract = Join-Path $env:GITHUB_WORKSPACE "source"
           Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
           $config = Get-ChildItem -LiteralPath $extract -Filter "tauri.conf.json" -Recurse |
